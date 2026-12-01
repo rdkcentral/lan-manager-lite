@@ -1556,6 +1556,13 @@ static PLmObjectHostIPAddress Add_Update_IPv4Address (PLmObjectHost pHost, char 
 {
 	int *num;
 	PLmObjectHostIPAddress pIpAddrList, pCur, pPre, *ppHeader;
+	struct in_addr address;
+
+    if(!pHost || !ipAddress || ipAddress[0] == '\0' ||
+       inet_pton(AF_INET, ipAddress, &address) != 1)
+    {
+        return NULL;
+    }
 
 	num = &(pHost->numIPv4Addr);
 	pIpAddrList = pHost->ipv4AddrArray;
@@ -1735,12 +1742,16 @@ PLmObjectHostIPAddress Host_AddIPAddress (PLmObjectHost pHost, char *ipAddress, 
 {
     PLmObjectHostIPAddress pCur;
 
-	if(!ipAddress)
+    if(!pHost || !ipAddress || ipAddress[0] == '\0')
+    {
 		return NULL;
+    }
 
     if(version == 4)
 	{
 		pCur = Add_Update_IPv4Address(pHost,ipAddress);
+        if(!pCur)
+            return NULL;
 		LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_IPAddressId]) , ipAddress);
     }
 	else
@@ -2012,14 +2023,19 @@ static enum LM_ADDR_SOURCE _get_addr_source(char *source)
 
 static void _get_host_ipaddress(LM_host_t *pDestHost, PLmObjectHost pHost)
 {
-    int i;   
+    int i;
     PLmObjectHostIPAddress pIpSrc; 
-    pDestHost->ipv4AddrAmount = pHost->numIPv4Addr;
+    pDestHost->ipv4AddrAmount = 0;
     pDestHost->ipv6AddrAmount = pHost->numIPv6Addr;
     LM_ip_addr_t *pIp;
     for(i=0, pIpSrc = pHost->ipv4AddrArray; pIpSrc != NULL && i < LM_MAX_IP_AMOUNT;i++, pIpSrc = pIpSrc->pNext){
-        pIp = &(pDestHost->ipv4AddrList[i]);
-        if(inet_pton(AF_INET, pIpSrc->pStringParaValue[LM_HOST_IPAddress_IPAddressId],pIp->addr) != 1)
+          if(!pIpSrc->pStringParaValue[LM_HOST_IPAddress_IPAddressId] ||
+              pIpSrc->pStringParaValue[LM_HOST_IPAddress_IPAddressId][0] == '\0')
+          {
+            continue;
+          }
+            pIp = &(pDestHost->ipv4AddrList[pDestHost->ipv4AddrAmount]);
+          if(inet_pton(AF_INET, pIpSrc->pStringParaValue[LM_HOST_IPAddress_IPAddressId],pIp->addr) != 1)
         {
          CcspTraceWarning(("Invalid IP Address %s\n",pIpSrc->pStringParaValue[LM_HOST_IPAddress_IPAddressId]));
          continue;
@@ -2030,6 +2046,7 @@ static void _get_host_ipaddress(LM_host_t *pDestHost, PLmObjectHost pHost)
             pIp->LeaseTime = pIpSrc->LeaseTime;
         else
             pIp->LeaseTime = 0;
+        pDestHost->ipv4AddrAmount++;
    }
     
     
@@ -2812,7 +2829,10 @@ static void Hosts_SyncArp (void)
 						  */
 						pIP = Host_AddIPv4Address(pHost, (char *)hosts[i].ipAddr);
 
-                        Host_SetIPAddress(pIP, 0, "NONE");
+                        if (pIP != NULL)
+                        {
+                            Host_SetIPAddress(pIP, 0, "NONE");
+                        }
 
                         _getLanHostComments((char *)hosts[i].phyAddr, comments);
                         if ( comments[0] != 0 )
@@ -2989,6 +3009,8 @@ static void lm_publish_active_wifi_clients_state(bool active)
     if (!hasActiveWifiClientsSubscribers())
     {
         CcspTraceInfo(("RDKB_LOWPOWER: %s: No active Wi-Fi client subscribers; skipping publish\n", __FUNCTION__));
+        /* State changes are dropped while unsubscribed, so the cached value may be stale */
+        hasPublishedValue = false;
         pthread_mutex_unlock(&LpmPublishMutex);
         return;
     }
@@ -3189,9 +3211,9 @@ static void *Hosts_StatSyncThreadFunc(void *args)
                 if (!activeWifiClientsPresent)
                 {
                     activeWifiClientsPresent = lm_get_active_pods_present();
-                    if (activeWifiClientsPresent)
-                        lm_publish_active_wifi_clients_state(true);
                 }
+                /* Publish false too, so a stale true cache doesn't suppress the next pod connect */
+                lm_publish_active_wifi_clients_state(activeWifiClientsPresent);
                 
             }
 #endif
@@ -4586,6 +4608,11 @@ int Hosts_EnablePresenceDetectionTask()
         Sendmsg_dnsmasq(TRUE);
         CcspTraceWarning(("RDKB_PRESENCE: Presence Detection enabled Successfully\n"));
     }
+    else
+    {
+        lmHosts.enablePresence = FALSE;
+        CcspTraceError(("RDKB_PRESENCE: %s:%d, Presence Detection could not be initialised, ret:%d\n",__FUNCTION__,__LINE__,ret_val));
+    }
     return ret_val;
 }
 
@@ -4645,7 +4672,11 @@ int Hosts_DisablePresenceDetectionTask()
     memset(&param,0,sizeof(LmHostPresenceDetectionParam));
     Hosts_UpdatePresenceDetectionParam(&param,HOST_PRESENCE_PARAM_ALL);
     Hosts_StopPresenceDetection();
-    Hosts_DeInitPresenceDetection();
+    if (0 != Hosts_DeInitPresenceDetection())
+    {
+        CcspTraceError(("RDKB_PRESENCE: %s:%d, workers not joined, detection object kept\n",__FUNCTION__,__LINE__));
+        return -1;
+    }
     CcspTraceWarning(("RDKB_PRESENCE: Presence Detection disabled Successfully\n"));
     return 0;
 }
