@@ -2911,11 +2911,8 @@ static bool lm_is_lowpower_enabled(void)
 static bool lm_get_active_pods_present(void)
 {
     static const int bhaulApList[] = LM_MESH_BHAUL_AP_LIST;
-    /* Reported once per absent -> present transition; cleared only after a complete lookup finds no pods */
-    static bool podsReported = false;
     rbusHandle_t handle = get_rbus_handle();
     char param[96];
-    bool lookupComplete = true;
 
     if (handle == NULL)
     {
@@ -2931,7 +2928,6 @@ static bool lm_get_active_pods_present(void)
         if (rbus_get(handle, param, &value) != RBUS_ERROR_SUCCESS)
         {
             CcspTraceWarning(("RDKB_LOWPOWER: %s: rbus_get failed for %s\n", __FUNCTION__, param));
-            lookupComplete = false;
             continue;
         }
         if (rbusValue_GetType(value) == RBUS_UINT32)
@@ -2944,18 +2940,10 @@ static bool lm_get_active_pods_present(void)
         {
             CcspTraceInfo(("RDKB_LOWPOWER: %s: %u pod(s) connected on AccessPoint.%d\n",
                            __FUNCTION__, count, bhaulApList[i]));
-            if (!__atomic_exchange_n(&podsReported, true, __ATOMIC_RELAXED))
-            {
-                t2_event_d("LPM_INFO_PodsPresent", 1);
-            }
             return true;
         }
     }
 
-    if (lookupComplete)
-    {
-        __atomic_store_n(&podsReported, false, __ATOMIC_RELAXED);
-    }
     return false;
 }
 
