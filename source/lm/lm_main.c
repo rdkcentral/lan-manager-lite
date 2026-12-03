@@ -3026,11 +3026,13 @@ static void lm_publish_active_wifi_clients_state(bool active)
             lastPublished = active;
             hasPublishedValue = true;
             CcspTraceWarning(("RDKB_LOWPOWER: %s: Active Wi-Fi client state publish succeeded\n", __FUNCTION__));
+            t2_event_d("LPM_INFO_ActiveClientsPublish_split", active ? 1 : 0);
         }
         else
         {
             CcspTraceError(("RDKB_LOWPOWER: %s: Failed to publish active Wi-Fi client state, error=%d\n",
                             __FUNCTION__, publishStatus));
+            t2_event_d("LPM_ERR_ActiveClientsPublishFail", 1);
         }
     }
     pthread_mutex_unlock(&LpmPublishMutex);
