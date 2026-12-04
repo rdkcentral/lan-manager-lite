@@ -38,6 +38,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdbool.h>
 
 static rbusHandle_t rbus_handle;
@@ -235,6 +236,101 @@ int set_lmLiteMLORfcEnable(bool bValue)
         CcspTraceInfo(("lmLite MLO RFC is disabled\n"));
     }
     return 0;
+}
+
+/* Provided by lm_main.c: marks hosts on the repurposed VAP offline when it stops being private */
+extern void Hosts_RepurposedVapDisabled(void);
+
+static pthread_mutex_t g_repurposedVapMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool g_repurposed2GVapActive = false;
+
+bool lm_isRepurposed2GVapActive(void)
+{
+    bool active;
+    pthread_mutex_lock(&g_repurposedVapMutex);
+    active = g_repurposed2GVapActive;
+    pthread_mutex_unlock(&g_repurposedVapMutex);
+    return active;
+}
+
+static bool repurposedVapValueToBool(rbusValue_t value)
+{
+    if (value == NULL)
+    {
+        return false;
+    }
+    if (rbusValue_GetType(value) == RBUS_BOOLEAN)
+    {
+        return rbusValue_GetBoolean(value);
+    }
+    char *str = rbusValue_ToString(value, NULL, 0);
+    bool result = (str != NULL) && (strcasecmp(str, "true") == 0 || strcmp(str, "1") == 0);
+    free(str);
+    return result;
+}
+
+static void lm_setRepurposed2GVapActive(bool active)
+{
+    bool previous;
+    pthread_mutex_lock(&g_repurposedVapMutex);
+    previous = g_repurposed2GVapActive;
+    g_repurposed2GVapActive = active;
+    pthread_mutex_unlock(&g_repurposedVapMutex);
+
+    CcspTraceInfo(("%s: Repurposed2GVap active state %d -> %d\n", __FUNCTION__, previous, active));
+    if (previous && !active)
+    {
+        Hosts_RepurposedVapDisabled();
+    }
+}
+
+static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *event, rbusEventSubscription_t *subscription)
+{
+    (void)handle;
+    (void)subscription;
+    if (event == NULL || event->data == NULL)
+    {
+        return;
+    }
+    rbusValue_t value = rbusObject_GetValue(event->data, "value");
+    if (value == NULL)
+    {
+        CcspTraceWarning(("%s: no value in %s event\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
+        return;
+    }
+    lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+}
+
+void lm_initRepurposed2GVap(void)
+{
+    rbusValue_t value = NULL;
+    rbusError_t rc;
+
+    if (rbus_handle == NULL)
+    {
+        CcspTraceError(("%s: rbus_handle is empty\n", __FUNCTION__));
+        return;
+    }
+
+    /* The initial read may fail if WiFi is not up yet; the subscription still delivers later changes */
+    rc = rbus_get(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value);
+    if (rc == RBUS_ERROR_SUCCESS)
+    {
+        lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+        rbusValue_Release(value);
+    }
+    else
+    {
+        CcspTraceWarning(("%s: rbus_get %s failed: %d - %s\n", __FUNCTION__,
+                          LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
+    }
+
+    rc = rbusEvent_Subscribe(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, repurposed2GVapEventHandler, NULL, 0);
+    if (rc != RBUS_ERROR_SUCCESS)
+    {
+        CcspTraceError(("%s: subscribe %s failed: %d - %s\n", __FUNCTION__,
+                        LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
+    }
 }
 
 /**

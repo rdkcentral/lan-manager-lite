@@ -343,6 +343,7 @@ BOOL Hosts_GetPresenceNotificationEnableStatus(char *Mac);
 BOOL Hosts_CheckAndUpdatePresenceDeviceMac(char *Mac, BOOL val);
 BOOL Hosts_UpdateSysDb(char *paramName,ULONG uValue);
 void Update_RFC_Presencedetection(BOOL enablePresenceFeature);
+void Hosts_RepurposedVapDisabled(void);
 int Hosts_PresenceHandling(PLmObjectHost pHost,HostPresenceDetection presencestatus);
 int Hosts_UpdateDeviceIntoPresenceDetection(PLmObjectHost pHost,BOOL val, BOOL bIsMacConfigurationEnabled);
 PLmObjectHostIPAddress LM_GetIPArr_FromIndex(PLmObjectHost pHost, ULONG nIndex, int version);

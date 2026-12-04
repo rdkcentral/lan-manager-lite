@@ -59,6 +59,7 @@
 #include "lm_util.h"
 #include "ccsp_lmliteLog_wrapper.h"
 #include "lm_main.h"
+#include "lm_rbus_api.h"
 #include "safec_lib_common.h"
 
 // TELEMETRY 2.0 //RDKB-25996
@@ -873,7 +874,23 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     }
 
     /* if netName is "brlan0",  need to update only private network.*/
-        interface_number = 2 ;
+    int apIdx[3] = {0, 1, -1};
+    interface_number = 2 ;
+
+    /* The repurposed 2.4GHz VAP is AccessPoint.9, which is not adjacent to the private APs in the table */
+    if (lm_isRepurposed2GVapActive())
+    {
+        char repurposedAp[64] = {0};
+        snprintf(repurposedAp, sizeof(repurposedAp), "%s%d.", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX);
+        for (j = 0; j < bkup_ifaceNumber; j++)
+        {
+            if (strcmp(interfaceInfo[j]->parameterName, repurposedAp) == 0)
+            {
+                apIdx[interface_number++] = j;
+                break;
+            }
+        }
+    }
 
     char *(*pReferenceParaNameArray)[] = calloc(1,sizeof(char*) * interface_number); /*RDKB-7349,CID-33112, initialize before use*/
     if(pReferenceParaNameArray == NULL)
@@ -895,15 +912,15 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     char (* pAssociatedDeviceName)[100] = (char (*)[100])pAssociatedDeviceNameBuf;
 
     for(i=0; i < interface_number; i++){
-        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", interfaceInfo[i]->parameterName,"SSIDReference");
+        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"SSIDReference");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", interfaceInfo[i]->parameterName,"AssociatedDevice.");
+        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"AssociatedDevice.");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", interfaceInfo[i]->parameterName,"AssociatedDeviceNumberOfEntries");
+        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"AssociatedDeviceNumberOfEntries");
         if(rc < EOK){
            ERR_CHK(rc);
         }
@@ -1043,11 +1060,13 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
 		interface = index - '0';
                 if (interface==2) band=5;
                 if (interface==1) band=2;
+                if (interface==LMLITE_REPURPOSED_2G_VAP_SSID_INDEX) band=2;
 		/* SSID index check. Disabling logging for xfinity wifi devices and XHS clients. As these devices are not getting saved, whenever this loop runs , everytime these devices are getting logged as New Client.
 			TODO: Need to figure out the way to idenify new client. 
 		1 and 2 private wifi - Log is enabled
-	    3 - Home-security, 5 & 6 - hotspot index - Log is disabled.*/
-		if(interface > 2) {
+	    3 - Home-security, 5 & 6 - hotspot index - Log is disabled.
+		9 - repurposed 2.4GHz private VAP - Log is enabled when the feature is active.*/
+		if(interface > 2 && interface != LMLITE_REPURPOSED_2G_VAP_SSID_INDEX) {
 			//printf(" It is not private wifi Device. \n");
 			continue;
 		}

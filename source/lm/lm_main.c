@@ -3085,7 +3085,8 @@ static void *Hosts_LoggingThread(void *args)
                                                         {
                                                             Radio_6_Dev++;
                                                         }
-                                                        else if((strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId],"WiFi.SSID.1")))
+                                                        else if((strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId],"WiFi.SSID.1")) ||
+                                                                (strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId],"WiFi.SSID." LMLITE_REPURPOSED_2G_VAP_SSID_STR)))
 							{
 								Radio_2_Dev++;
 							}
@@ -3704,6 +3705,7 @@ if(checkRbusEnabled()) {
                 set_lmLiteMLORfcEnable(false);
                 CcspTraceWarning((" %s: MLO RFC PSM value not found, defaulting to false\n", __FUNCTION__));
             }
+            lm_initRepurposed2GVap();
         }
         else
         {
@@ -4286,6 +4288,30 @@ int Hosts_FindHostIndexByPhysAddress(char * physAddress)
     return 0;
 }
 
+/* Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP: its clients are gone from the private network */
+void Hosts_RepurposedVapDisabled(void)
+{
+    int i;
+    pthread_mutex_lock(&LmHostObjectMutex);
+    for (i = 0; i < lmHosts.numHost; i++)
+    {
+        PLmObjectHost pHost = lmHosts.hostArray[i];
+        if (pHost == NULL || pHost->pStringParaValue[LM_HOST_Layer1InterfaceId] == NULL)
+        {
+            continue;
+        }
+        if (strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId], "WiFi.SSID." LMLITE_REPURPOSED_2G_VAP_SSID_STR) == NULL)
+        {
+            continue;
+        }
+        DelAndShuffleAssoDevIndx(pHost);
+        LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_AssociatedDeviceId]), " ");
+        LM_SET_ACTIVE_STATE_TIME(pHost, FALSE);
+        CcspTraceInfo(("%s: marked %s offline\n", __FUNCTION__, pHost->pStringParaValue[LM_HOST_PhysAddressId]));
+    }
+    pthread_mutex_unlock(&LmHostObjectMutex);
+}
+
 static void DelAndShuffleAssoDevIndx (PLmObjectHost pHost)
 {
 	int x = 0,y = 0,tmp =0, tAP = 0;
@@ -4521,7 +4547,7 @@ void convert_ssid_to_radio(char *ssid, char *radio)
         if(strstr(ssid,".17")) {
                AnscCopyString(radio,"Device.WiFi.Radio.3");
         }
-        else if(strstr(ssid,".1") || strstr(ssid,".3")){
+        else if(strstr(ssid,".1") || strstr(ssid,".3") || strstr(ssid,"." LMLITE_REPURPOSED_2G_VAP_SSID_STR)){
                AnscCopyString(radio,"Device.WiFi.Radio.1");
         }
         else if(strstr(ssid,".2") || strstr(ssid,".4")){
