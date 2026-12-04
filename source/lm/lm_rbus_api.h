@@ -45,6 +45,21 @@ rbusError_t lmliteRbusInit(char const* pRbusComponentName);
 
 #define LMLITE_MLO_RFC_PARAM "Device.DeviceInfo.X_RDKCENTRAL-COM_Report.NetworkDevicesStatus.MloRfcEnable"
 
+/* WiFi-owned applied state of the repurposed 2.4GHz VAP (Device.WiFi.SSID.9 / AccessPoint.9) */
+#define LMLITE_REPURPOSED_2G_VAP_STATUS "Device.WiFi.Repurposed2GVap.Status"
+#define LMLITE_REPURPOSED_2G_VAP_SSID_INDEX 9
+#define LMLITE_REPURPOSED_2G_VAP_SSID_STR "9"
+
+/**
+ * @brief Read the initial Repurposed2GVap.Status and subscribe to its changes
+ */
+void lm_initRepurposed2GVap(void);
+
+/**
+ * @brief Whether the repurposed 2.4GHz VAP (SSID.9) is currently serving as a private VAP
+ */
+bool lm_isRepurposed2GVapActive(void);
+
 #ifdef LPM_MANAGER_SUPPORT
 #define LMLITE_ACTIVE_WIFI_CLIENTS_EVENT "Device.X_RDKCENTRAL-COM_LM.ActiveWiFiClientsPresent"
 
