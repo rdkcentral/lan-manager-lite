@@ -1052,6 +1052,8 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
         int band=0;
         char macstring[18]={0};
         mac_band_record *hash_record=NULL; 
+	/* Read once so every client of this pass is classified the same way */
+	bool repurposedVapActive = lm_isRepurposed2GVapActive();
 	for (i = 0; i < *pCount ; i++)
         {
 		PLmObjectHost pHost;
@@ -1060,13 +1062,13 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
 		interface = index - '0';
                 if (interface==2) band=5;
                 if (interface==1) band=2;
-                if (interface==LMLITE_REPURPOSED_2G_VAP_SSID_INDEX) band=2;
+                if (interface==LMLITE_REPURPOSED_2G_VAP_SSID_INDEX && repurposedVapActive) band=2;
 		/* SSID index check. Disabling logging for xfinity wifi devices and XHS clients. As these devices are not getting saved, whenever this loop runs , everytime these devices are getting logged as New Client.
 			TODO: Need to figure out the way to idenify new client. 
 		1 and 2 private wifi - Log is enabled
 	    3 - Home-security, 5 & 6 - hotspot index - Log is disabled.
-		9 - repurposed 2.4GHz private VAP - Log is enabled when the feature is active.*/
-		if(interface > 2 && interface != LMLITE_REPURPOSED_2G_VAP_SSID_INDEX) {
+		9 - XfinityWiFi Secure 2.4GHz hotspot, or the repurposed 2.4GHz private VAP while the feature is active - Log is enabled only when active.*/
+		if(interface > 2 && !(interface == LMLITE_REPURPOSED_2G_VAP_SSID_INDEX && repurposedVapActive)) {
 			//printf(" It is not private wifi Device. \n");
 			continue;
 		}

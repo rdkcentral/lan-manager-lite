@@ -301,19 +301,22 @@ static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *
     lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
 }
 
-void lm_initRepurposed2GVap(void)
+static void repurposed2GVapSubscribeHandler(rbusHandle_t handle, rbusEventSubscription_t *subscription, rbusError_t error)
 {
     rbusValue_t value = NULL;
     rbusError_t rc;
 
-    if (rbus_handle == NULL)
+    (void)subscription;
+    if (error != RBUS_ERROR_SUCCESS)
     {
-        CcspTraceError(("%s: rbus_handle is empty\n", __FUNCTION__));
+        CcspTraceError(("%s: subscribe %s failed: %d - %s\n", __FUNCTION__,
+                        LMLITE_REPURPOSED_2G_VAP_STATUS, error, rbusError_ToString(error)));
         return;
     }
+    CcspTraceInfo(("%s: subscribed to %s\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
 
-    /* The initial read may fail if WiFi is not up yet; the subscription still delivers later changes */
-    rc = rbus_get(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value);
+    /* Read only after subscribing, so a change between the read and the subscription is not lost */
+    rc = rbus_get(handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value);
     if (rc == RBUS_ERROR_SUCCESS)
     {
         lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
@@ -324,11 +327,25 @@ void lm_initRepurposed2GVap(void)
         CcspTraceWarning(("%s: rbus_get %s failed: %d - %s\n", __FUNCTION__,
                           LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
     }
+}
 
-    rc = rbusEvent_Subscribe(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, repurposed2GVapEventHandler, NULL, 0);
+void lm_initRepurposed2GVap(void)
+{
+    rbusError_t rc;
+
+    if (rbus_handle == NULL)
+    {
+        CcspTraceError(("%s: rbus_handle is empty\n", __FUNCTION__));
+        return;
+    }
+
+    /* OneWifi may not have registered the provider yet: rbus retries in the background
+     * (without blocking LMLite init) and reports the outcome to the subscribe handler */
+    rc = rbusEvent_SubscribeAsync(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, repurposed2GVapEventHandler,
+                                  repurposed2GVapSubscribeHandler, NULL, LMLITE_REPURPOSED_2G_VAP_SUBSCRIBE_TIMEOUT);
     if (rc != RBUS_ERROR_SUCCESS)
     {
-        CcspTraceError(("%s: subscribe %s failed: %d - %s\n", __FUNCTION__,
+        CcspTraceError(("%s: rbusEvent_SubscribeAsync %s failed: %d - %s\n", __FUNCTION__,
                         LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
     }
 }

@@ -49,6 +49,8 @@ rbusError_t lmliteRbusInit(char const* pRbusComponentName);
 #define LMLITE_REPURPOSED_2G_VAP_STATUS "Device.WiFi.Repurposed2GVap.Status"
 #define LMLITE_REPURPOSED_2G_VAP_SSID_INDEX 9
 #define LMLITE_REPURPOSED_2G_VAP_SSID_STR "9"
+/* Seconds rbus keeps retrying the Status subscription while OneWifi is not up */
+#define LMLITE_REPURPOSED_2G_VAP_SUBSCRIBE_TIMEOUT 600
 
 /**
  * @brief Read the initial Repurposed2GVap.Status and subscribe to its changes
