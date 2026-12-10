@@ -40,6 +40,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdbool.h>
+#include <time.h>
 
 static rbusHandle_t rbus_handle;
 
@@ -282,6 +283,44 @@ static void lm_setRepurposed2GVapActive(bool active)
     {
         Hosts_RepurposedVapDisabled();
     }
+}
+
+bool lm_isRepurposedVapSsid(const char *ssid)
+{
+    const char *index = (ssid != NULL) ? strrchr(ssid, '.') : NULL;
+    return (index != NULL) && (strcmp(index + 1, LMLITE_REPURPOSED_2G_VAP_SSID_STR) == 0);
+}
+
+bool lm_isRepurposed2GVapActiveFresh(void)
+{
+    static time_t lastRefresh = 0;
+    static pthread_mutex_t refreshMutex = PTHREAD_MUTEX_INITIALIZER;
+    rbusValue_t value = NULL;
+    time_t now;
+    bool refresh;
+
+    if (lm_isRepurposed2GVapActive())
+    {
+        return true;
+    }
+
+    /* The Status event can arrive after the first SSID.9 association, so re-read it,
+     * rate limited because every SSID.9 event reaches here while the feature is off */
+    now = time(NULL);
+    pthread_mutex_lock(&refreshMutex);
+    refresh = (rbus_handle != NULL) && (now - lastRefresh >= LMLITE_REPURPOSED_2G_VAP_REFRESH_SECS);
+    if (refresh)
+    {
+        lastRefresh = now;
+    }
+    pthread_mutex_unlock(&refreshMutex);
+
+    if (refresh && rbus_get(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value) == RBUS_ERROR_SUCCESS)
+    {
+        lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+        rbusValue_Release(value);
+    }
+    return lm_isRepurposed2GVapActive();
 }
 
 static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *event, rbusEventSubscription_t *subscription)
