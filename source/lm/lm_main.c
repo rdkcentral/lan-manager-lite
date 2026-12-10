@@ -4307,32 +4307,6 @@ int Hosts_FindHostIndexByPhysAddress(char * physAddress)
     return 0;
 }
 
-/* Drop the MLO links that sit on the repurposed VAP and renumber the remaining ones */
-static void Host_RemoveRepurposedMloLinks(PLmObjectHost pHost)
-{
-    PLmObjectMloLink *ppLink = &pHost->mloLinkArray;
-    int instance = 0;
-
-    while (*ppLink != NULL)
-    {
-        PLmObjectMloLink pLink = *ppLink;
-        if (lm_isRepurposedVapSsid(pLink->layer1Interface))
-        {
-            *ppLink = pLink->pNext;
-            if (pLink->layer1Interface)
-                AnscFreeMemory(pLink->layer1Interface);
-            if (pLink->associatedDevice)
-                AnscFreeMemory(pLink->associatedDevice);
-            AnscFreeMemory(pLink);
-            continue;
-        }
-        pLink->instanceNum = ++instance;
-        ppLink = &pLink->pNext;
-    }
-    pHost->numMloLinks = instance;
-    pHost->ulUlongParaValue[LM_HOST_X_RDK_MloLinkNumberofEntriesId] = (ULONG)instance;
-}
-
 /* Move a host to table position idx (0 based): row instance, id and object name follow the position */
 static void Host_SetTablePosition(PLmObjectHost pHost, int idx)
 {
@@ -4361,10 +4335,6 @@ void Hosts_RepurposedVapDisabled(void)
         if (pHost == NULL)
         {
             continue;
-        }
-        if (pHost->mloLinkArray != NULL)
-        {
-            Host_RemoveRepurposedMloLinks(pHost);
         }
         if (lm_isRepurposedVapSsid(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId]))
         {
