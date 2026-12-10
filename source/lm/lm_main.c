@@ -2492,21 +2492,12 @@ static void *Event_HandlerThread(void *threadid)
 
             /* While the repurposed VAP is not a private VAP its clients must not (re)appear in the Host table,
              * e.g. an association that was queued before the feature was disabled */
-            if (hosts.mloLinkCount > 0 && hosts.mloLinkCount <= MAX_MLO_LINKS)
+            hosts.ssidList[0][LM_GEN_STR_SIZE - 1] = '\0';
+            if (lm_isRepurposedVapSsid((char *)hosts.ssidList[0]) && !lm_isRepurposed2GVapActiveFresh())
             {
-                int onRepurposed = 0;
-                for (lnk = 0; lnk < hosts.mloLinkCount; lnk++)
-                {
-                    hosts.ssidList[lnk][LM_GEN_STR_SIZE - 1] = '\0';
-                    if (lm_isRepurposedVapSsid((char *)hosts.ssidList[lnk]))
-                        onRepurposed++;
-                }
-                if (onRepurposed == hosts.mloLinkCount && !lm_isRepurposed2GVapActiveFresh())
-                {
-                    CcspTraceInfo(("%s: ignoring client %s on %s, repurposed VAP is not active\n", __FUNCTION__,
-                                   (char *)hosts.phyAddr, (char *)hosts.ssidList[0]));
-                    continue;
-                }
+                CcspTraceInfo(("%s: ignoring client %s on %s, repurposed VAP is not active\n", __FUNCTION__,
+                               (char *)hosts.phyAddr, (char *)hosts.ssidList[0]));
+                continue;
             }
 
             CcspTraceDebug(("%s:%d, Acquiring LmHostObjectMutex\n",__FUNCTION__,__LINE__));
