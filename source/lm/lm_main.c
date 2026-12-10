@@ -2490,6 +2490,25 @@ static void *Event_HandlerThread(void *threadid)
             /* CID 339816 String not null terminated */
             hosts.phyAddr[sizeof(hosts.phyAddr) - 1] = '\0';
 
+            /* While the repurposed VAP is not a private VAP its clients must not (re)appear in the Host table,
+             * e.g. an association that was queued before the feature was disabled */
+            if (hosts.mloLinkCount > 0 && hosts.mloLinkCount <= MAX_MLO_LINKS)
+            {
+                int onRepurposed = 0;
+                for (lnk = 0; lnk < hosts.mloLinkCount; lnk++)
+                {
+                    hosts.ssidList[lnk][LM_GEN_STR_SIZE - 1] = '\0';
+                    if (lm_isRepurposedVapSsid((char *)hosts.ssidList[lnk]))
+                        onRepurposed++;
+                }
+                if (onRepurposed == hosts.mloLinkCount && !lm_isRepurposed2GVapActiveFresh())
+                {
+                    CcspTraceInfo(("%s: ignoring client %s on %s, repurposed VAP is not active\n", __FUNCTION__,
+                                   (char *)hosts.phyAddr, (char *)hosts.ssidList[0]));
+                    continue;
+                }
+            }
+
             CcspTraceDebug(("%s:%d, Acquiring LmHostObjectMutex\n",__FUNCTION__,__LINE__));
             pthread_mutex_lock(&LmHostObjectMutex);
             CcspTraceDebug(("%s:%d, Acquired LmHostObjectMutex\n",__FUNCTION__,__LINE__));
@@ -4288,28 +4307,97 @@ int Hosts_FindHostIndexByPhysAddress(char * physAddress)
     return 0;
 }
 
-/* Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP: its clients are gone from the private network */
+/* Drop the MLO links that sit on the repurposed VAP and renumber the remaining ones */
+static void Host_RemoveRepurposedMloLinks(PLmObjectHost pHost)
+{
+    PLmObjectMloLink *ppLink = &pHost->mloLinkArray;
+    int instance = 0;
+
+    while (*ppLink != NULL)
+    {
+        PLmObjectMloLink pLink = *ppLink;
+        if (lm_isRepurposedVapSsid(pLink->layer1Interface))
+        {
+            *ppLink = pLink->pNext;
+            if (pLink->layer1Interface)
+                AnscFreeMemory(pLink->layer1Interface);
+            if (pLink->associatedDevice)
+                AnscFreeMemory(pLink->associatedDevice);
+            AnscFreeMemory(pLink);
+            continue;
+        }
+        pLink->instanceNum = ++instance;
+        ppLink = &pLink->pNext;
+    }
+    pHost->numMloLinks = instance;
+    pHost->ulUlongParaValue[LM_HOST_X_RDK_MloLinkNumberofEntriesId] = (ULONG)instance;
+}
+
+/* Move a host to table position idx (0 based): row instance, id and object name follow the position */
+static void Host_SetTablePosition(PLmObjectHost pHost, int idx)
+{
+    char objectName[100] = {0};
+
+    pHost->id = idx;
+    pHost->instanceNum = idx + 1;
+    snprintf(objectName, sizeof(objectName), LM_HOST_OBJECT_NAME_HEADER "%d.", pHost->instanceNum);
+    if (pHost->objectName != NULL)
+        AnscFreeMemory(pHost->objectName);
+    pHost->objectName = AnscCloneString(objectName);
+}
+
+/* Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP:
+ * remove its hosts from the Host table and close the gaps in one pass, keeping the order of the others */
 void Hosts_RepurposedVapDisabled(void)
 {
-    int i;
-    pthread_mutex_lock(&LmHostObjectMutex);
-    for (i = 0; i < lmHosts.numHost; i++)
+    int total, read, write = 0, removed = 0;
+
+    acquirePresencelocks();
+    total = lmHosts.numHost;
+    for (read = 0; read < total; read++)
     {
-        PLmObjectHost pHost = lmHosts.hostArray[i];
-        if (pHost == NULL || pHost->pStringParaValue[LM_HOST_Layer1InterfaceId] == NULL)
+        PLmObjectHost pHost = lmHosts.hostArray[read];
+
+        if (pHost == NULL)
         {
             continue;
         }
-        if (strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId], "WiFi.SSID." LMLITE_REPURPOSED_2G_VAP_SSID_STR) == NULL)
+        if (pHost->mloLinkArray != NULL)
         {
+            Host_RemoveRepurposedMloLinks(pHost);
+        }
+        if (lm_isRepurposedVapSsid(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId]))
+        {
+            CcspTraceInfo(("%s: removing host %s\n", __FUNCTION__,
+                           pHost->pStringParaValue[LM_HOST_PhysAddressId] ? pHost->pStringParaValue[LM_HOST_PhysAddressId] : "NULL"));
+            LM_SET_ACTIVE_STATE_TIME(pHost, FALSE);
+            Hosts_FreeHost(pHost);
+            removed++;
             continue;
         }
-        DelAndShuffleAssoDevIndx(pHost);
-        LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_AssociatedDeviceId]), " ");
-        LM_SET_ACTIVE_STATE_TIME(pHost, FALSE);
-        CcspTraceInfo(("%s: marked %s offline\n", __FUNCTION__, pHost->pStringParaValue[LM_HOST_PhysAddressId]));
+        if (write != read)
+        {
+            lmHosts.hostArray[write] = pHost;
+            Host_SetTablePosition(pHost, write);
+        }
+        write++;
     }
-    pthread_mutex_unlock(&LmHostObjectMutex);
+    for (read = write; read < total; read++)
+    {
+        lmHosts.hostArray[read] = NULL;
+    }
+
+    if (removed > 0)
+    {
+        /* Let Host table consumers know the table changed */
+        lmHosts.lastActivity++;
+        if (syscfg_set_u_commit(NULL, "X_RDKCENTRAL-COM_HostVersionId", lmHosts.lastActivity) != 0)
+        {
+            CcspTraceWarning(("%s: syscfg_set failed\n", __FUNCTION__));
+        }
+    }
+    releasePresenceLocks();
+    CcspTraceInfo(("%s: removed %d host(s), %d left\n", __FUNCTION__, removed, lmHosts.numHost));
 }
 
 static void DelAndShuffleAssoDevIndx (PLmObjectHost pHost)
