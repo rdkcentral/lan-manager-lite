@@ -3009,6 +3009,8 @@ static void lm_publish_active_wifi_clients_state(bool active)
     if (!hasActiveWifiClientsSubscribers())
     {
         CcspTraceInfo(("RDKB_LOWPOWER: %s: No active Wi-Fi client subscribers; skipping publish\n", __FUNCTION__));
+        /* State changes are dropped while unsubscribed, so the cached value may be stale */
+        hasPublishedValue = false;
         pthread_mutex_unlock(&LpmPublishMutex);
         return;
     }
@@ -3024,11 +3026,13 @@ static void lm_publish_active_wifi_clients_state(bool active)
             lastPublished = active;
             hasPublishedValue = true;
             CcspTraceWarning(("RDKB_LOWPOWER: %s: Active Wi-Fi client state publish succeeded\n", __FUNCTION__));
+            t2_event_d("LPM_INFO_ActiveClientsPublish_split", active ? 1 : 0);
         }
         else
         {
             CcspTraceError(("RDKB_LOWPOWER: %s: Failed to publish active Wi-Fi client state, error=%d\n",
                             __FUNCTION__, publishStatus));
+            t2_event_d("LPM_ERR_ActiveClientsPublishFail", 1);
         }
     }
     pthread_mutex_unlock(&LpmPublishMutex);
@@ -3209,9 +3213,9 @@ static void *Hosts_StatSyncThreadFunc(void *args)
                 if (!activeWifiClientsPresent)
                 {
                     activeWifiClientsPresent = lm_get_active_pods_present();
-                    if (activeWifiClientsPresent)
-                        lm_publish_active_wifi_clients_state(true);
                 }
+                /* Publish false too, so a stale true cache doesn't suppress the next pod connect */
+                lm_publish_active_wifi_clients_state(activeWifiClientsPresent);
                 
             }
 #endif
@@ -4606,6 +4610,11 @@ int Hosts_EnablePresenceDetectionTask()
         Sendmsg_dnsmasq(TRUE);
         CcspTraceWarning(("RDKB_PRESENCE: Presence Detection enabled Successfully\n"));
     }
+    else
+    {
+        lmHosts.enablePresence = FALSE;
+        CcspTraceError(("RDKB_PRESENCE: %s:%d, Presence Detection could not be initialised, ret:%d\n",__FUNCTION__,__LINE__,ret_val));
+    }
     return ret_val;
 }
 
@@ -4665,7 +4674,11 @@ int Hosts_DisablePresenceDetectionTask()
     memset(&param,0,sizeof(LmHostPresenceDetectionParam));
     Hosts_UpdatePresenceDetectionParam(&param,HOST_PRESENCE_PARAM_ALL);
     Hosts_StopPresenceDetection();
-    Hosts_DeInitPresenceDetection();
+    if (0 != Hosts_DeInitPresenceDetection())
+    {
+        CcspTraceError(("RDKB_PRESENCE: %s:%d, workers not joined, detection object kept\n",__FUNCTION__,__LINE__));
+        return -1;
+    }
     CcspTraceWarning(("RDKB_PRESENCE: Presence Detection disabled Successfully\n"));
     return 0;
 }
