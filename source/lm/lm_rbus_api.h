@@ -51,7 +51,6 @@ rbusError_t lmliteRbusInit(char const* pRbusComponentName);
 #define LMLITE_REPURPOSED_2G_VAP_SSID_STR "9"
 /* Seconds rbus keeps retrying the Status subscription while OneWifi is not up */
 #define LMLITE_REPURPOSED_2G_VAP_SUBSCRIBE_TIMEOUT 600
-#define LMLITE_REPURPOSED_2G_VAP_REFRESH_SECS 5
 
 /**
  * @brief Read the initial Repurposed2GVap.Status and subscribe to its changes
@@ -62,12 +61,6 @@ void lm_initRepurposed2GVap(void);
  * @brief Whether the repurposed 2.4GHz VAP (SSID.9) is currently serving as a private VAP
  */
 bool lm_isRepurposed2GVapActive(void);
-
-/**
- * @brief Same as lm_isRepurposed2GVapActive(), but while inactive re-reads Status (rate limited)
- *        to cover an event that arrives before the Status notification
- */
-bool lm_isRepurposed2GVapActiveFresh(void);
 
 /**
  * @brief Whether an SSID reference such as Device.WiFi.SSID.9 is the repurposed VAP

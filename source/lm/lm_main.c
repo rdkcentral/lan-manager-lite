@@ -2490,16 +2490,6 @@ static void *Event_HandlerThread(void *threadid)
             /* CID 339816 String not null terminated */
             hosts.phyAddr[sizeof(hosts.phyAddr) - 1] = '\0';
 
-            /* While the repurposed VAP is not a private VAP its clients must not (re)appear in the Host table,
-             * e.g. an association that was queued before the feature was disabled */
-            hosts.ssidList[0][LM_GEN_STR_SIZE - 1] = '\0';
-            if (lm_isRepurposedVapSsid((char *)hosts.ssidList[0]) && !lm_isRepurposed2GVapActiveFresh())
-            {
-                CcspTraceInfo(("%s: ignoring client %s on %s, repurposed VAP is not active\n", __FUNCTION__,
-                               (char *)hosts.phyAddr, (char *)hosts.ssidList[0]));
-                continue;
-            }
-
             CcspTraceDebug(("%s:%d, Acquiring LmHostObjectMutex\n",__FUNCTION__,__LINE__));
             pthread_mutex_lock(&LmHostObjectMutex);
             CcspTraceDebug(("%s:%d, Acquired LmHostObjectMutex\n",__FUNCTION__,__LINE__));
@@ -4311,6 +4301,28 @@ static void Host_SetTablePosition(PLmObjectHost pHost, int idx)
     pHost->objectName = AnscCloneString(objectName);
 }
 
+/* Drop SSID.9 associations still waiting for validation, so the retry thread does not replay them after the VAP is disabled */
+static void RemoveRepurposedVapFromRetryList(void)
+{
+    RetryHostList *pPrev = NULL;
+    RetryHostList *pCur;
+
+    pthread_mutex_lock(&LmRetryHostListMutex);
+    pCur = pListHead;
+    while (pCur != NULL)
+    {
+        if (lm_isRepurposedVapSsid(pCur->host.ssidList[0]))
+        {
+            RemoveHostRetryValidateList(pPrev, pCur);
+            pCur = (pPrev == NULL) ? pListHead : pPrev->next;
+            continue;
+        }
+        pPrev = pCur;
+        pCur = pCur->next;
+    }
+    pthread_mutex_unlock(&LmRetryHostListMutex);
+}
+
 /* Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP:
  * remove its hosts from the Host table and close the gaps in one pass, keeping the order of the others */
 void Hosts_RepurposedVapDisabled(void)
@@ -4358,6 +4370,8 @@ void Hosts_RepurposedVapDisabled(void)
         }
     }
     releasePresenceLocks();
+    /* Taken after the host locks are released: the retry thread holds this lock while it syncs hosts */
+    RemoveRepurposedVapFromRetryList();
     CcspTraceInfo(("%s: removed %d host(s), %d left\n", __FUNCTION__, removed, lmHosts.numHost));
 }
 
