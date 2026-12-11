@@ -38,7 +38,6 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <stdbool.h>
 #include <time.h>
 
@@ -239,7 +238,7 @@ int set_lmLiteMLORfcEnable(bool bValue)
     return 0;
 }
 
-/* Provided by lm_main.c: marks hosts on the repurposed VAP offline when it stops being private */
+/* Provided by lm_main.c: removes the hosts on the repurposed VAP from the Host table when it stops being private */
 extern void Hosts_RepurposedVapDisabled(void);
 
 static pthread_mutex_t g_repurposedVapMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -252,22 +251,6 @@ bool lm_isRepurposed2GVapActive(void)
     active = g_repurposed2GVapActive;
     pthread_mutex_unlock(&g_repurposedVapMutex);
     return active;
-}
-
-static bool repurposedVapValueToBool(rbusValue_t value)
-{
-    if (value == NULL)
-    {
-        return false;
-    }
-    if (rbusValue_GetType(value) == RBUS_BOOLEAN)
-    {
-        return rbusValue_GetBoolean(value);
-    }
-    char *str = rbusValue_ToString(value, NULL, 0);
-    bool result = (str != NULL) && (strcasecmp(str, "true") == 0 || strcmp(str, "1") == 0);
-    free(str);
-    return result;
 }
 
 static void lm_setRepurposed2GVapActive(bool active)
@@ -283,6 +266,17 @@ static void lm_setRepurposed2GVapActive(bool active)
     {
         Hosts_RepurposedVapDisabled();
     }
+}
+
+/* Status is a boolean: ignore anything else so an unexpected value never switches the feature off */
+static void lm_updateRepurposed2GVapFromValue(rbusValue_t value)
+{
+    if (value == NULL || rbusValue_GetType(value) != RBUS_BOOLEAN)
+    {
+        CcspTraceWarning(("%s: %s is not a boolean, ignoring\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
+        return;
+    }
+    lm_setRepurposed2GVapActive(rbusValue_GetBoolean(value));
 }
 
 bool lm_isRepurposedVapSsid(const char *ssid)
@@ -317,7 +311,7 @@ bool lm_isRepurposed2GVapActiveFresh(void)
 
     if (refresh && rbus_get(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value) == RBUS_ERROR_SUCCESS)
     {
-        lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+        lm_updateRepurposed2GVapFromValue(value);
         rbusValue_Release(value);
     }
     return lm_isRepurposed2GVapActive();
@@ -334,7 +328,7 @@ static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *
         value = rbusObject_GetValue(event->data, "value");
         if (value != NULL)
         {
-            lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+            lm_updateRepurposed2GVapFromValue(value);
             return;
         }
     }
@@ -348,7 +342,7 @@ static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *
                           LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
         return;
     }
-    lm_setRepurposed2GVapActive(repurposedVapValueToBool(current));
+    lm_updateRepurposed2GVapFromValue(current);
     rbusValue_Release(current);
 }
 
@@ -370,7 +364,7 @@ static void repurposed2GVapSubscribeHandler(rbusHandle_t handle, rbusEventSubscr
     rc = rbus_get(handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value);
     if (rc == RBUS_ERROR_SUCCESS)
     {
-        lm_setRepurposed2GVapActive(repurposedVapValueToBool(value));
+        lm_updateRepurposed2GVapFromValue(value);
         rbusValue_Release(value);
     }
     else
