@@ -2464,7 +2464,7 @@ static void *Event_HandlerThread(void *threadid)
            
             LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_Layer1Interface]), ""); 
             LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_Parent]), getFullDeviceMac());
-            LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_DeviceType]), "empty");
+            LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_DeviceType]), "Ethernet");
             pthread_mutex_unlock(&LmHostObjectMutex);
             CcspTraceDebug(("%s:%d, unlocked LmHostObjectMutex\n",__FUNCTION__,__LINE__));
 
@@ -2644,7 +2644,7 @@ static void *Event_HandlerThread(void *threadid)
             }
 
             LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_Parent]), getFullDeviceMac());
-            LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_DeviceType]), " ");
+            LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_X_RDKCENTRAL_COM_DeviceType]), "WiFi");
             pthread_mutex_unlock(&LmHostObjectMutex);
             CcspTraceDebug(("%s:%d, unlocked LmHostObjectMutex\n",__FUNCTION__,__LINE__));
 
@@ -3026,11 +3026,13 @@ static void lm_publish_active_wifi_clients_state(bool active)
             lastPublished = active;
             hasPublishedValue = true;
             CcspTraceWarning(("RDKB_LOWPOWER: %s: Active Wi-Fi client state publish succeeded\n", __FUNCTION__));
+            t2_event_d("LPM_INFO_ActiveClientsPublish_split", active ? 1 : 0);
         }
         else
         {
             CcspTraceError(("RDKB_LOWPOWER: %s: Failed to publish active Wi-Fi client state, error=%d\n",
                             __FUNCTION__, publishStatus));
+            t2_event_d("LPM_ERR_ActiveClientsPublishFail", 1);
         }
     }
     pthread_mutex_unlock(&LpmPublishMutex);
