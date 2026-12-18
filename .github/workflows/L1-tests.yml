@@ -22,6 +22,21 @@ jobs:
       - name: Run unit tests
         run: sh -c source/test/run_ut.sh
 
+      - name: Run CodeCoverage
+        run: |
+          lcov -c -o coverage.info -d source
+          lcov --remove coverage.info "${PWD}/source/test/*" "$HOME/usr/*" '/usr/*' -o filtered-coverage.info
+
+      - name: Generate the html report
+        run: |
+          genhtml filtered-coverage.info --output-directory /tmp/coverage_report
+
+      - name: Upload the coverage report to Pull request using actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: /tmp/coverage_report
+
       - name: Upload test results to automatic test result management system
         if: github.repository_owner == 'rdkcentral'
         run: |
