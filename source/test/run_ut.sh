@@ -177,12 +177,12 @@ else
 fi
 
 # Generating HTML report
-if genhtml coverage.info --output-directory out; then
-    log "INFO" "Gcov report generated in 'out' directory"
-else
-    log "ERROR" "Failed to generate Gcov report"
-    exit 1
-fi
+#if genhtml coverage.info --output-directory out; then
+#    log "INFO" "Gcov report generated in 'out' directory"
+#else
+#    log "ERROR" "Failed to generate Gcov report"
+#    exit 1
+#fi
 log "INFO" "Completed Gcov report analysis"
 
 log "INFO" "All operations completed for UT successfully"
