@@ -1611,7 +1611,7 @@ static PLmObjectHostIPAddress Add_Update_IPv6Address (PLmObjectHost pHost, char 
 		prev=NULL;
 		/*List is Empty, Allocate Memory*/
 
-		for(i=0;i<3;i++)
+		for(i=0;i<4;i++)
 		{
 			temp=AnscAllocateMemory(sizeof(LmObjectHostIPAddress));
 			if(temp == NULL)
