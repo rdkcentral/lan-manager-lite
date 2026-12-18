@@ -25,7 +25,7 @@ jobs:
       - name: Run CodeCoverage
         run: |
           lcov -c -o coverage.info -d source
-          lcov --remove coverage.info '/usr/include/*' -o filtered-coverage.info
+          lcov --remove coverage.info "${PWD}/source/test/*" "$HOME/usr/*" '/usr/*' -o filtered-coverage.info
 
       - name: Generate the html report
         run: |
