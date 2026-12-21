@@ -874,18 +874,15 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     }
 
     /* if netName is "brlan0",  need to update only private network.*/
-    /* apName lists the AccessPoint objects that are queried: the first two entries of the table
-     * (the private APs) and, when the repurposed VAP is active, Device.WiFi.AccessPoint.9 as a
-     * third one. AccessPoint.9 is built from its fixed index, because it is not next to the private
-     * APs in the table and the repurposed VAP always uses index 9 */
-    char repurposedAp[64] = {0};
-    const char *apName[3] = {interfaceInfo[0]->parameterName, interfaceInfo[1]->parameterName, NULL};
-    interface_number = 2 ;
+        interface_number = 2 ;
 
-    if (lm_isRepurposed2GVapActive())
+    /* When the repurposed VAP is active it is queried as a third AccessPoint (slot 2, see the
+     * overwrite after the loop below). interface_number must already be 3 here, because it sets
+     * the buffer sizes and the position of the entry-count names in the name arrays.
+     * The bkup_ifaceNumber check keeps the loop from reading beyond the AccessPoint table */
+    if (lm_isRepurposed2GVapActive() && bkup_ifaceNumber > 2)
     {
-        snprintf(repurposedAp, sizeof(repurposedAp), "%s%d.", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX);
-        apName[interface_number++] = repurposedAp;
+        interface_number = 3;
     }
 
     char *(*pReferenceParaNameArray)[] = calloc(1,sizeof(char*) * interface_number); /*RDKB-7349,CID-33112, initialize before use*/
@@ -908,21 +905,40 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     char (* pAssociatedDeviceName)[100] = (char (*)[100])pAssociatedDeviceNameBuf;
 
     for(i=0; i < interface_number; i++){
-        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", apName[i],"SSIDReference");
+        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", interfaceInfo[i]->parameterName,"SSIDReference");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", apName[i],"AssociatedDevice.");
+        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", interfaceInfo[i]->parameterName,"AssociatedDevice.");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", apName[i],"AssociatedDeviceNumberOfEntries");
+        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", interfaceInfo[i]->parameterName,"AssociatedDeviceNumberOfEntries");
         if(rc < EOK){
            ERR_CHK(rc);
         }
         (*pReferenceParaNameArray)[i] = pReferenceParaName[i];
         (*pAssociatedDeviceNameArray)[i] = pAssociatedDeviceName[i];
         (*pAssociatedDeviceNameArray)[i + interface_number] = pAssociatedDeviceName[i + interface_number];
+    }
+
+    /* The loop above took slot 2 from the third AccessPoint of the table, which is not the
+     * repurposed VAP (it is AccessPoint.9, not next to the private APs). Rewrite the three names
+     * of slot 2 for AccessPoint.9, which always uses the fixed index 9 */
+    if (interface_number == 3)
+    {
+        rc = sprintf_s(pReferenceParaName[2], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "SSIDReference");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
+        rc = sprintf_s(pAssociatedDeviceName[2], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "AssociatedDevice.");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
+        rc = sprintf_s(pAssociatedDeviceName[2 + interface_number], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "AssociatedDeviceNumberOfEntries");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
     }
 
     /* get SSID reference
