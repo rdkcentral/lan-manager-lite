@@ -874,24 +874,18 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     }
 
     /* if netName is "brlan0",  need to update only private network.*/
-    /* apIdx lists which entries of the AccessPoint table are queried: the two private APs
-     * (entries 0 and 1) and, when the repurposed VAP is active, AccessPoint.9 as a third one */
-    int apIdx[3] = {0, 1, -1};
+    /* apName lists the AccessPoint objects that are queried: the first two entries of the table
+     * (the private APs) and, when the repurposed VAP is active, Device.WiFi.AccessPoint.9 as a
+     * third one. AccessPoint.9 is built from its fixed index, because it is not next to the private
+     * APs in the table and the repurposed VAP always uses index 9 */
+    char repurposedAp[64] = {0};
+    const char *apName[3] = {interfaceInfo[0]->parameterName, interfaceInfo[1]->parameterName, NULL};
     interface_number = 2 ;
 
-    /* The repurposed 2.4GHz VAP is AccessPoint.9, which is not adjacent to the private APs in the table */
     if (lm_isRepurposed2GVapActive())
     {
-        char repurposedAp[64] = {0};
         snprintf(repurposedAp, sizeof(repurposedAp), "%s%d.", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX);
-        for (j = 0; j < bkup_ifaceNumber; j++)
-        {
-            if (strcmp(interfaceInfo[j]->parameterName, repurposedAp) == 0)
-            {
-                apIdx[interface_number++] = j;
-                break;
-            }
-        }
+        apName[interface_number++] = repurposedAp;
     }
 
     char *(*pReferenceParaNameArray)[] = calloc(1,sizeof(char*) * interface_number); /*RDKB-7349,CID-33112, initialize before use*/
@@ -914,15 +908,15 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     char (* pAssociatedDeviceName)[100] = (char (*)[100])pAssociatedDeviceNameBuf;
 
     for(i=0; i < interface_number; i++){
-        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"SSIDReference");
+        rc = sprintf_s(pReferenceParaName[i], 100, "%s%s", apName[i],"SSIDReference");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"AssociatedDevice.");
+        rc = sprintf_s(pAssociatedDeviceName[i], 100, "%s%s", apName[i],"AssociatedDevice.");
         if(rc < EOK){
            ERR_CHK(rc);
         }
-        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", interfaceInfo[apIdx[i]]->parameterName,"AssociatedDeviceNumberOfEntries");
+        rc = sprintf_s(pAssociatedDeviceName[i + interface_number], 100, "%s%s", apName[i],"AssociatedDeviceNumberOfEntries");
         if(rc < EOK){
            ERR_CHK(rc);
         }
