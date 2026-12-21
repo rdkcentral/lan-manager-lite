@@ -286,31 +286,17 @@ bool lm_isRepurposedVapSsid(const char *ssid)
 
 static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *event, rbusEventSubscription_t *subscription)
 {
+    (void)handle;
     (void)subscription;
-    rbusValue_t value = NULL;
 
-    /* OneWifi publishes this event with its own payload, so the "value" key is not guaranteed */
-    if (event != NULL && event->data != NULL)
+    /* A value-change event carries the new value under "value" */
+    rbusValue_t value = (event != NULL && event->data != NULL) ? rbusObject_GetValue(event->data, "value") : NULL;
+    if (value == NULL)
     {
-        value = rbusObject_GetValue(event->data, "value");
-        if (value != NULL)
-        {
-            lm_updateRepurposed2GVapFromValue(value);
-            return;
-        }
-    }
-
-    /* No usable payload: read the current applied state instead */
-    rbusValue_t current = NULL;
-    rbusError_t rc = rbus_get(handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &current);
-    if (rc != RBUS_ERROR_SUCCESS)
-    {
-        CcspTraceWarning(("%s: no value in %s event and rbus_get failed: %d - %s\n", __FUNCTION__,
-                          LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
+        CcspTraceWarning(("%s: no value in %s event\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
         return;
     }
-    lm_updateRepurposed2GVapFromValue(current);
-    rbusValue_Release(current);
+    lm_updateRepurposed2GVapFromValue(value);
 }
 
 static void repurposed2GVapSubscribeHandler(rbusHandle_t handle, rbusEventSubscription_t *subscription, rbusError_t error)
