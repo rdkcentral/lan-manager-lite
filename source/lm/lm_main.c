@@ -4348,25 +4348,41 @@ static void RemoveRepurposedVapFromRetryList(void)
  * must leave the Host table. The remaining hosts are kept in their original order and
  * renumbered without gaps.
  *
- * How it works, in one pass over the table with two positions:
- *   read  - walks every host from first to last
- *   write - the position where the next host that we keep must go
- * A host on SSID.9 is set offline (so the normal offline logs and counters happen), freed,
- * and "write" is not moved, which leaves a gap. The next kept host is moved into that gap.
- * Hosts before the first removed one do not move at all.
+ * How it works, in two passes:
+ *  1. Every SSID.9 host is set offline first, while the table is still complete. Setting a host
+ *     offline makes LMLite count the online clients by walking the whole table, so the table must
+ *     not contain freed hosts yet (a freed host's slot still holds its old pointer until another
+ *     host is moved over it).
+ *  2. One pass over the table with two positions:
+ *       read  - walks every host from first to last
+ *       write - the position where the next host that we keep must go
+ *     A host on SSID.9 is freed and "write" is not moved, which leaves a gap. The next kept host is
+ *     moved into that gap. Hosts before the first removed one do not move at all.
  *
  * Example: rows 1..5 = [ssid1, SSID.9, ssid2, SSID.9, ssid1]  ->  rows 1..3 = [ssid1, ssid2, ssid1]
  * Locks: both the host lock and the presence lock are taken because freeing a host also touches
  * presence detection. The retry list is cleaned after they are released (see
  * RemoveRepurposedVapFromRetryList) to keep a safe lock order.
  */
- * remove its hosts from the Host table and close the gaps in one pass, keeping the order of the others */
 void Hosts_RepurposedVapDisabled(void)
 {
     int total, read, write = 0, removed = 0;
 
     acquirePresencelocks();
     total = lmHosts.numHost;
+
+    /* Pass 1: set the SSID.9 hosts offline while every slot of the table is still a valid host */
+    for (read = 0; read < total; read++)
+    {
+        PLmObjectHost pHost = lmHosts.hostArray[read];
+
+        if (pHost != NULL && lm_isRepurposedVapSsid(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId]))
+        {
+            LM_SET_ACTIVE_STATE_TIME(pHost, FALSE);
+        }
+    }
+
+    /* Pass 2: free the SSID.9 hosts and move the others down. Nothing in this pass walks the table */
     for (read = 0; read < total; read++)
     {
         PLmObjectHost pHost = lmHosts.hostArray[read];
@@ -4379,7 +4395,6 @@ void Hosts_RepurposedVapDisabled(void)
         {
             CcspTraceInfo(("%s: removing host %s\n", __FUNCTION__,
                            pHost->pStringParaValue[LM_HOST_PhysAddressId] ? pHost->pStringParaValue[LM_HOST_PhysAddressId] : "NULL"));
-            LM_SET_ACTIVE_STATE_TIME(pHost, FALSE);
             Hosts_FreeHost(pHost);
             removed++;
             continue;
