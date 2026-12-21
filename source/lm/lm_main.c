@@ -3085,6 +3085,7 @@ static void *Hosts_LoggingThread(void *args)
                                                         {
                                                             Radio_6_Dev++;
                                                         }
+                                                        /* SSID.1 and the repurposed VAP SSID.9 are both on the 2.4GHz radio */
                                                         else if((strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId],"WiFi.SSID.1")) ||
                                                                 (strstr(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId],"WiFi.SSID." LMLITE_REPURPOSED_2G_VAP_SSID_STR)))
 							{
@@ -4288,7 +4289,16 @@ int Hosts_FindHostIndexByPhysAddress(char * physAddress)
     return 0;
 }
 
-/* Move a host to table position idx (0 based): row instance, id and object name follow the position */
+/*
+ * Moves a host to table position idx (0 based) and updates the three values that describe where
+ * the host sits, so they never disagree with its real position:
+ *   id           - its index in lmHosts.hostArray
+ *   instanceNum  - its row number, the N in Device.Hosts.Host.N (index + 1)
+ *   objectName   - the text "Device.Hosts.Host.N."
+ * The Host table is read by position (Host_GetEntry uses hostArray[index]), so after hosts are
+ * removed and the others shift down, these values must be refreshed or the rows would be
+ * numbered wrongly. Caller must hold LmHostObjectMutex.
+ */
 static void Host_SetTablePosition(PLmObjectHost pHost, int idx)
 {
     char objectName[100] = {0};
@@ -4301,7 +4311,15 @@ static void Host_SetTablePosition(PLmObjectHost pHost, int idx)
     pHost->objectName = AnscCloneString(objectName);
 }
 
-/* Drop SSID.9 associations still waiting for validation, so the retry thread does not replay them after the VAP is disabled */
+/*
+ * Removes SSID.9 client associations that are still waiting in the validation retry list.
+ * Why: when a client connects, LMLite first checks that its MAC address is known to the
+ * network (ARP or DHCP). If it is not yet, the association is kept in a list and retried
+ * every few seconds (up to a few times). If the VAP is disabled meanwhile, such a stored
+ * association would later be replayed and would add the client to the Host table again,
+ * right after we removed it. Dropping them here prevents that.
+ * It takes LmRetryHostListMutex itself, so the caller must NOT hold it.
+ */
 static void RemoveRepurposedVapFromRetryList(void)
 {
     RetryHostList *pPrev = NULL;
@@ -4323,7 +4341,25 @@ static void RemoveRepurposedVapFromRetryList(void)
     pthread_mutex_unlock(&LmRetryHostListMutex);
 }
 
-/* Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP:
+/*
+ * Called when the repurposed 2.4GHz VAP (SSID.9) stops being a private VAP, i.e. when
+ * Device.WiFi.Repurposed2GVap.Status changes from true to false (see lm_rbus_api.c).
+ * The feature is off, so SSID.9 clients are gone from the private network and their entries
+ * must leave the Host table. The remaining hosts are kept in their original order and
+ * renumbered without gaps.
+ *
+ * How it works, in one pass over the table with two positions:
+ *   read  - walks every host from first to last
+ *   write - the position where the next host that we keep must go
+ * A host on SSID.9 is set offline (so the normal offline logs and counters happen), freed,
+ * and "write" is not moved, which leaves a gap. The next kept host is moved into that gap.
+ * Hosts before the first removed one do not move at all.
+ *
+ * Example: rows 1..5 = [ssid1, SSID.9, ssid2, SSID.9, ssid1]  ->  rows 1..3 = [ssid1, ssid2, ssid1]
+ * Locks: both the host lock and the presence lock are taken because freeing a host also touches
+ * presence detection. The retry list is cleaned after they are released (see
+ * RemoveRepurposedVapFromRetryList) to keep a safe lock order.
+ */
  * remove its hosts from the Host table and close the gaps in one pass, keeping the order of the others */
 void Hosts_RepurposedVapDisabled(void)
 {
@@ -4362,7 +4398,7 @@ void Hosts_RepurposedVapDisabled(void)
 
     if (removed > 0)
     {
-        /* Let Host table consumers know the table changed */
+        /* Tell Host table consumers (WebPA, GUI, ...) that the table changed */
         lmHosts.lastActivity++;
         if (syscfg_set_u_commit(NULL, "X_RDKCENTRAL-COM_HostVersionId", lmHosts.lastActivity) != 0)
         {
@@ -4370,7 +4406,8 @@ void Hosts_RepurposedVapDisabled(void)
         }
     }
     releasePresenceLocks();
-    /* Taken after the host locks are released: the retry thread holds this lock while it syncs hosts */
+    /* Done after the host locks are released: the retry thread holds the retry-list lock while it
+     * updates hosts, so taking both locks at once in the opposite order could deadlock */
     RemoveRepurposedVapFromRetryList();
     CcspTraceInfo(("%s: removed %d host(s), %d left\n", __FUNCTION__, removed, lmHosts.numHost));
 }
@@ -4610,6 +4647,7 @@ void convert_ssid_to_radio(char *ssid, char *radio)
         if(strstr(ssid,".17")) {
                AnscCopyString(radio,"Device.WiFi.Radio.3");
         }
+        /* SSID.9 (repurposed VAP) is on the 2.4GHz radio in both modes: as the hotspot and as the private VAP */
         else if(strstr(ssid,".1") || strstr(ssid,".3") || strstr(ssid,"." LMLITE_REPURPOSED_2G_VAP_SSID_STR)){
                AnscCopyString(radio,"Device.WiFi.Radio.1");
         }

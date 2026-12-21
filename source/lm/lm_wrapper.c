@@ -874,6 +874,8 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     }
 
     /* if netName is "brlan0",  need to update only private network.*/
+    /* apIdx lists which entries of the AccessPoint table are queried: the two private APs
+     * (entries 0 and 1) and, when the repurposed VAP is active, AccessPoint.9 as a third one */
     int apIdx[3] = {0, 1, -1};
     interface_number = 2 ;
 
@@ -1052,7 +1054,8 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
         int band=0;
         char macstring[18]={0};
         mac_band_record *hash_record=NULL; 
-	/* Read once so every client of this pass is classified the same way */
+	/* Read once so every client of this pass is classified the same way.
+	 * While the feature is off, SSID.9 is the hotspot and must stay excluded from the private clients */
 	bool repurposedVapActive = lm_isRepurposed2GVapActive();
 	for (i = 0; i < *pCount ; i++)
         {
