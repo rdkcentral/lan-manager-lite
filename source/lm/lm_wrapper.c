@@ -59,6 +59,7 @@
 #include "lm_util.h"
 #include "ccsp_lmliteLog_wrapper.h"
 #include "lm_main.h"
+#include "lm_rbus_api.h"
 #include "safec_lib_common.h"
 
 // TELEMETRY 2.0 //RDKB-25996
@@ -875,6 +876,15 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
     /* if netName is "brlan0",  need to update only private network.*/
         interface_number = 2 ;
 
+    /* When the repurposed VAP is active it is queried as a third AccessPoint (slot 2, see the
+     * overwrite after the loop below). interface_number must already be 3 here, because it sets
+     * the buffer sizes and the position of the entry-count names in the name arrays.
+     * The bkup_ifaceNumber check keeps the loop from reading beyond the AccessPoint table */
+    if (lm_isRepurposed2GVapActive() && bkup_ifaceNumber > 2)
+    {
+        interface_number = 3;
+    }
+
     char *(*pReferenceParaNameArray)[] = calloc(1,sizeof(char*) * interface_number); /*RDKB-7349,CID-33112, initialize before use*/
     if(pReferenceParaNameArray == NULL)
         goto RET1;
@@ -910,6 +920,25 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
         (*pReferenceParaNameArray)[i] = pReferenceParaName[i];
         (*pAssociatedDeviceNameArray)[i] = pAssociatedDeviceName[i];
         (*pAssociatedDeviceNameArray)[i + interface_number] = pAssociatedDeviceName[i + interface_number];
+    }
+
+    /* The loop above took slot 2 from the third AccessPoint of the table, which is not the
+     * repurposed VAP (it is AccessPoint.9, not next to the private APs). Rewrite the three names
+     * of slot 2 for AccessPoint.9, which always uses the fixed index 9 */
+    if (interface_number == 3)
+    {
+        rc = sprintf_s(pReferenceParaName[2], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "SSIDReference");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
+        rc = sprintf_s(pAssociatedDeviceName[2], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "AssociatedDevice.");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
+        rc = sprintf_s(pAssociatedDeviceName[2 + interface_number], 100, "%s%d.%s", DEVICE_WIFI_ACCESS_POINT, LMLITE_REPURPOSED_2G_VAP_SSID_INDEX, "AssociatedDeviceNumberOfEntries");
+        if(rc < EOK){
+           ERR_CHK(rc);
+        }
     }
 
     /* get SSID reference
@@ -1035,6 +1064,9 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
         int band=0;
         char macstring[18]={0};
         mac_band_record *hash_record=NULL; 
+	/* Read once so every client of this pass is classified the same way.
+	 * While the feature is off, SSID.9 is the hotspot and must stay excluded from the private clients */
+	bool repurposedVapActive = lm_isRepurposed2GVapActive();
 	for (i = 0; i < *pCount ; i++)
         {
 		PLmObjectHost pHost;
@@ -1043,11 +1075,13 @@ int lm_wrapper_get_wifi_wsta_list(char netName[LM_NETWORK_NAME_SIZE], int *pCoun
 		interface = index - '0';
                 if (interface==2) band=5;
                 if (interface==1) band=2;
+                if (interface==LMLITE_REPURPOSED_2G_VAP_SSID_INDEX && repurposedVapActive) band=2;
 		/* SSID index check. Disabling logging for xfinity wifi devices and XHS clients. As these devices are not getting saved, whenever this loop runs , everytime these devices are getting logged as New Client.
 			TODO: Need to figure out the way to idenify new client. 
 		1 and 2 private wifi - Log is enabled
-	    3 - Home-security, 5 & 6 - hotspot index - Log is disabled.*/
-		if(interface > 2) {
+	    3 - Home-security, 5 & 6 - hotspot index - Log is disabled.
+		9 - XfinityWiFi Secure 2.4GHz hotspot, or the repurposed 2.4GHz private VAP while the feature is active - Log is enabled only when active.*/
+		if(interface > 2 && !(interface == LMLITE_REPURPOSED_2G_VAP_SSID_INDEX && repurposedVapActive)) {
 			//printf(" It is not private wifi Device. \n");
 			continue;
 		}

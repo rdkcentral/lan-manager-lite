@@ -237,6 +237,195 @@ int set_lmLiteMLORfcEnable(bool bValue)
     return 0;
 }
 
+/*
+ * ---------------------------------------------------------------------------
+ * Repurposed 2.4GHz VAP (Device.WiFi.SSID.9 / AccessPoint.9)
+ *
+ * Background: SSID.9 is normally the XfinityWiFi Secure 2.4GHz hotspot. When the
+ * "Repurposed2GVap" feature is applied, WiFi turns it into an extra PRIVATE 2.4GHz
+ * VAP so that old WPA2-only devices (printers, cameras) can connect.
+ *
+ * WiFi tells everyone whether the feature is applied through the boolean
+ * Device.WiFi.Repurposed2GVap.Status (true = applied). LMLite only needs this to
+ * know when the VAP STOPS being private (true -> false), so it can remove the
+ * clients of that VAP from the Host table. Client notifications themselves are
+ * not filtered: WiFi decides which notifications it sends.
+ * ---------------------------------------------------------------------------
+ */
+
+/* Implemented in lm_main.c. Called when Status goes from true to false: it removes the
+ * SSID.9 hosts from the Host table and renumbers the remaining ones.
+ * It is declared here (and not in a header) because only this file needs it. */
+extern void Hosts_RepurposedVapDisabled(void);
+
+/* Our own copy of Status. The RBUS callbacks run on an RBUS thread while other LMLite
+ * threads read the value, so the mutex keeps the two from colliding.
+ * It starts as false (feature off) until we learn the real value from WiFi. */
+static pthread_mutex_t g_repurposedVapMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool g_repurposed2GVapActive = false;
+
+/*
+ * Returns true while WiFi reports the repurposed VAP as applied (private VAP).
+ * It returns our stored copy, so it is cheap and does not call RBUS each time.
+ * Other files use it to decide whether SSID.9 should be treated as a private VAP.
+ */
+bool lm_isRepurposed2GVapActive(void)
+{
+    bool active;
+    pthread_mutex_lock(&g_repurposedVapMutex);
+    active = g_repurposed2GVapActive;
+    pthread_mutex_unlock(&g_repurposedVapMutex);
+    return active;
+}
+
+/*
+ * Stores a new Status value. This is the ONLY place that changes the stored copy, so
+ * every change is logged here, which is the first thing to look for when debugging.
+ *
+ * Only the change true -> false triggers work: the SSID.9 clients are no longer on a
+ * private VAP, so they are removed from the Host table. The cleanup is called after
+ * the mutex is released, because it takes other locks and must not hold ours.
+ */
+static void lm_setRepurposed2GVapActive(bool active)
+{
+    bool previous;
+    pthread_mutex_lock(&g_repurposedVapMutex);
+    previous = g_repurposed2GVapActive;
+    g_repurposed2GVapActive = active;
+    pthread_mutex_unlock(&g_repurposedVapMutex);
+
+    CcspTraceInfo(("%s: Repurposed2GVap active state %d -> %d\n", __FUNCTION__, previous, active));
+    if (previous && !active)
+    {
+        Hosts_RepurposedVapDisabled();
+    }
+}
+
+/*
+ * Reads the true/false out of an RBUS value and stores it.
+ * Status is defined as a boolean, so anything else (wrong type, or no value at all)
+ * is ignored and the stored state is left unchanged. This matters because treating an
+ * unexpected value as "false" would look like the feature was switched off and would
+ * delete the SSID.9 clients from the Host table.
+ */
+static void lm_updateRepurposed2GVapFromValue(rbusValue_t value)
+{
+    if (value == NULL || rbusValue_GetType(value) != RBUS_BOOLEAN)
+    {
+        CcspTraceWarning(("%s: %s is not a boolean, ignoring\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
+        return;
+    }
+    lm_setRepurposed2GVapActive(rbusValue_GetBoolean(value));
+}
+
+/*
+ * Returns true if an SSID reference such as "Device.WiFi.SSID.9" is the repurposed VAP.
+ * We compare the text after the LAST dot with "9" exactly. A plain substring search for
+ * ".9" would be shorter, but comparing the whole number is clearer and cannot match
+ * another SSID by accident.
+ */
+bool lm_isRepurposedVapSsid(const char *ssid)
+{
+    const char *index = (ssid != NULL) ? strrchr(ssid, '.') : NULL;
+    return (index != NULL) && (strcmp(index + 1, LMLITE_REPURPOSED_2G_VAP_SSID_STR) == 0);
+}
+
+/*
+ * EVENT callback: RBUS calls this every time Device.WiFi.Repurposed2GVap.Status changes
+ * (for example when the feature is turned on or off). The event carries the new value
+ * under the name "value", so we use it directly and update our stored copy.
+ *
+ * Do not confuse it with repurposed2GVapSubscribeHandler() below: this one reports a
+ * CHANGE of the value, that one reports the RESULT of our subscription request.
+ */
+static void repurposed2GVapEventHandler(rbusHandle_t handle, rbusEvent_t const *event, rbusEventSubscription_t *subscription)
+{
+    (void)handle;
+    (void)subscription;
+
+    /* A value-change event carries the new value under "value" */
+    rbusValue_t value = (event != NULL && event->data != NULL) ? rbusObject_GetValue(event->data, "value") : NULL;
+    if (value == NULL)
+    {
+        CcspTraceWarning(("%s: no value in %s event\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
+        return;
+    }
+    lm_updateRepurposed2GVapFromValue(value);
+}
+
+/*
+ * SUBSCRIBE-RESULT callback: because we subscribe asynchronously (see lm_initRepurposed2GVap),
+ * the subscribe call returns immediately and the real outcome arrives here later:
+ * success, an error, or a timeout when WiFi never became available.
+ *
+ * It is called once. It is also where we read the starting value, because events only
+ * report changes (see the comment before rbus_get below).
+ */
+static void repurposed2GVapSubscribeHandler(rbusHandle_t handle, rbusEventSubscription_t *subscription, rbusError_t error)
+{
+    rbusValue_t value = NULL;
+    rbusError_t rc;
+
+    (void)subscription;
+    if (error != RBUS_ERROR_SUCCESS)
+    {
+        CcspTraceError(("%s: subscribe %s failed: %d - %s\n", __FUNCTION__,
+                        LMLITE_REPURPOSED_2G_VAP_STATUS, error, rbusError_ToString(error)));
+        return;
+    }
+    CcspTraceInfo(("%s: subscribed to %s\n", __FUNCTION__, LMLITE_REPURPOSED_2G_VAP_STATUS));
+
+    /*
+     * Read the current value ONCE here. Events only tell us about changes that happen after
+     * we subscribe. If LMLite was restarted while the feature was already on, no event will
+     * ever come for the value that was set before the restart, so without this read we would
+     * wrongly think the feature is off. Reading it after subscribing (not before) also makes
+     * sure a change that happens in between is not lost.
+     */
+    rc = rbus_get(handle, LMLITE_REPURPOSED_2G_VAP_STATUS, &value);
+    if (rc == RBUS_ERROR_SUCCESS)
+    {
+        lm_updateRepurposed2GVapFromValue(value);
+        rbusValue_Release(value);
+    }
+    else
+    {
+        CcspTraceWarning(("%s: rbus_get %s failed: %d - %s\n", __FUNCTION__,
+                          LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
+    }
+}
+
+/*
+ * Starts listening to Device.WiFi.Repurposed2GVap.Status. Called once at LMLite startup,
+ * after the RBUS connection is open.
+ *
+ * Why the ASYNC subscribe: LMLite and WiFi (OneWifi) start independently, and OneWifi may
+ * not be up yet, so it may not have registered this parameter. A normal (synchronous)
+ * subscribe would simply fail in that case and LMLite would never learn the feature state.
+ * rbusEvent_SubscribeAsync keeps retrying in the background for up to
+ * LMLITE_REPURPOSED_2G_VAP_SUBSCRIBE_TIMEOUT seconds until WiFi is available, and it does
+ * not block the rest of LMLite startup while it waits. The final result is delivered to
+ * repurposed2GVapSubscribeHandler().
+ */
+void lm_initRepurposed2GVap(void)
+{
+    rbusError_t rc;
+
+    if (rbus_handle == NULL)
+    {
+        CcspTraceError(("%s: rbus_handle is empty\n", __FUNCTION__));
+        return;
+    }
+
+    rc = rbusEvent_SubscribeAsync(rbus_handle, LMLITE_REPURPOSED_2G_VAP_STATUS, repurposed2GVapEventHandler,
+                                  repurposed2GVapSubscribeHandler, NULL, LMLITE_REPURPOSED_2G_VAP_SUBSCRIBE_TIMEOUT);
+    if (rc != RBUS_ERROR_SUCCESS)
+    {
+        CcspTraceError(("%s: rbusEvent_SubscribeAsync %s failed: %d - %s\n", __FUNCTION__,
+                        LMLITE_REPURPOSED_2G_VAP_STATUS, rc, rbusError_ToString(rc)));
+    }
+}
+
 /**
  * @brief Get MLO RFC enable status
  */
