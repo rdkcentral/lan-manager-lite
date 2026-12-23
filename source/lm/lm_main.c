@@ -2804,6 +2804,27 @@ static void Hosts_SyncArp (void)
             PRINTD("%s: Process No.%d mac %s\n", __FUNCTION__, i+1, hosts[i].phyAddr);
 
             pHost = Hosts_FindHostByPhysAddress((char *)hosts[i].phyAddr);
+            if ( !pHost )
+            {
+                pHost = Hosts_AddHostByPhysAddress((char *)hosts[i].phyAddr);
+                if ( pHost )
+                {
+                    if ( pHost->pStringParaValue[LM_HOST_Layer1InterfaceId] )
+                    {
+                        AnscFreeMemory(pHost->pStringParaValue[LM_HOST_Layer1InterfaceId]);
+                        pHost->pStringParaValue[LM_HOST_Layer1InterfaceId] = NULL;
+                    }
+                    LanManager_CheckCloneCopy(&(pHost->pStringParaValue[LM_HOST_AddressSource]), "Static");
+                    if ( _isIPv6Addr((char *)hosts[i].ipAddr) )
+                    {
+                        pIP = Host_AddIPv6Address(pHost, (char *)hosts[i].ipAddr);
+                    }
+                    else
+                    {
+                        pIP = Host_AddIPv4Address(pHost, (char *)hosts[i].ipAddr);
+                    }
+                }
+            }
 
             if ( pHost )
             {
