@@ -429,8 +429,8 @@ char * getDeviceMac()
     CcspTraceInfo(("%s %d -  deviceMAC is - %s \n", __FUNCTION__,__LINE__, deviceMAC));
     return deviceMAC;
 #endif //_SKY_HUB_COMMON_PRODUCT_REQ_
-
-    char deviceMACStr[32] = {0};
+    /* platform_hal_GetBaseMacAddress requires >= 256-byte buffer */
+    char deviceMACStr[256] = {0};
     if(!strlen(deviceMAC))
     {
         if(platform_hal_GetBaseMacAddress(deviceMACStr) != 0)
@@ -438,8 +438,12 @@ char * getDeviceMac()
             CcspTraceError(("%s Failed to get BaseMacAddress from HAL API\n",__FUNCTION__));
             return NULL;
         }
-        strncpy(fullDeviceMAC, deviceMACStr, sizeof(fullDeviceMAC));
+        /* Ensure null termination before copy/lowercase */
+        deviceMACStr[sizeof(deviceMACStr) - 1] = '\0';
+        strncpy(fullDeviceMAC, deviceMACStr, sizeof(fullDeviceMAC) - 1);
+        fullDeviceMAC[sizeof(fullDeviceMAC) - 1] = '\0';
         AnscMacToLower(deviceMAC, deviceMACStr, sizeof(deviceMAC));
+        deviceMAC[sizeof(deviceMAC) - 1] = '\0';
         CcspTraceInfo(("%s %d -  deviceMAC is - %s fullDeviceMAC %s\n", __FUNCTION__,__LINE__, deviceMAC, fullDeviceMAC));
     }
     return deviceMAC;
